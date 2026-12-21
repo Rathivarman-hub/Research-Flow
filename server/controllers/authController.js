@@ -1,11 +1,19 @@
 import User from '../models/User.js';
 import jwt from 'jsonwebtoken';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'supersecretresearchkey';
+const ALLOWED_SIGNUP_ROLES = ['Researcher', 'Team Member'];
+
+const getJwtSecret = () => {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error('JWT_SECRET environment variable is required');
+  }
+  return secret;
+};
 
 // Generate JWT Token
 const generateToken = (id) => {
-  return jwt.sign({ id }, JWT_SECRET, {
+  return jwt.sign({ id }, getJwtSecret(), {
     expiresIn: '30d',
   });
 };
@@ -15,6 +23,7 @@ const generateToken = (id) => {
 // @access  Public
 const registerUser = async (req, res) => {
   const { username, email, password, role } = req.body;
+  const safeRole = ALLOWED_SIGNUP_ROLES.includes(role) ? role : 'Researcher';
 
   try {
     const userExists = await User.findOne({ $or: [{ email }, { username }] });
@@ -27,7 +36,7 @@ const registerUser = async (req, res) => {
       username,
       email,
       password,
-      role: role || 'Researcher',
+      role: safeRole,
     });
 
     if (user) {

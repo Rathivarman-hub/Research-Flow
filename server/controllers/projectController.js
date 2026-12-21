@@ -1,5 +1,28 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import Project from '../models/Project.js';
 import User from '../models/User.js';
+import Task from '../models/Task.js';
+import Report from '../models/Report.js';
+import Repository from '../models/Repository.js';
+import Document from '../models/Document.js';
+import Message from '../models/Message.js';
+import Notification from '../models/Notification.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const uploadsDir = path.join(__dirname, '../uploads');
+
+const ALLOWED_PROJECT_UPDATE_FIELDS = [
+  'name',
+  'description',
+  'domain',
+  'repositoryUrl',
+  'deadline',
+  'researchObjectives',
+  'status',
+];
 
 
 // @desc    Create a new project
@@ -87,7 +110,14 @@ const updateProject = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Not authorized to edit this project' });
     }
 
-    project = await Project.findByIdAndUpdate(req.params.id, req.body, {
+    const updates = {};
+    ALLOWED_PROJECT_UPDATE_FIELDS.forEach((field) => {
+      if (req.body[field] !== undefined) {
+        updates[field] = req.body[field];
+      }
+    });
+
+    project = await Project.findByIdAndUpdate(req.params.id, updates, {
       new: true,
       runValidators: true,
     })
@@ -115,6 +145,32 @@ const deleteProject = async (req, res) => {
     if (project.owner.toString() !== req.user._id.toString()) {
       return res.status(403).json({ success: false, message: 'Not authorized to delete this project' });
     }
+
+    const projectId = project._id;
+
+    // Best-effort cleanup of physical document files belonging to this project
+    const docs = await Document.find({ project: projectId }).select('fileUrl');
+    docs.forEach((doc) => {
+      if (doc.fileUrl && doc.fileUrl.startsWith('/uploads/')) {
+        const filePath = path.join(uploadsDir, path.basename(doc.fileUrl));
+        if (fs.existsSync(filePath)) {
+          try {
+            fs.unlinkSync(filePath);
+          } catch (err) {
+            console.warn(`Failed to unlink file ${filePath}:`, err.message);
+          }
+        }
+      }
+    });
+
+    await Promise.all([
+      Task.deleteMany({ project: projectId }),
+      Report.deleteMany({ project: projectId }),
+      Repository.deleteMany({ project: projectId }),
+      Document.deleteMany({ project: projectId }),
+      Message.deleteMany({ project: projectId }),
+      Notification.deleteMany({ project: projectId }),
+    ]);
 
     await project.deleteOne();
 

@@ -1,5 +1,16 @@
 import Task from '../models/Task.js';
 import Project from '../models/Project.js';
+import { isProjectMember } from '../middleware/projectAccess.js';
+
+const ALLOWED_TASK_UPDATE_FIELDS = [
+  'title',
+  'description',
+  'status',
+  'assignedTo',
+  'deadline',
+  'sprint',
+  'priority',
+];
 
 
 // @desc    Create a new task
@@ -71,11 +82,18 @@ const updateTask = async (req, res) => {
 
     // Check project access
     const proj = await Project.findById(task.project);
-    if (!proj.teamMembers.includes(req.user._id) && proj.owner.toString() !== req.user._id.toString()) {
+    if (!proj || !isProjectMember(proj, req.user._id)) {
       return res.status(403).json({ success: false, message: 'Not authorized' });
     }
 
-    task = await Task.findByIdAndUpdate(req.params.id, req.body, {
+    const updates = {};
+    ALLOWED_TASK_UPDATE_FIELDS.forEach((field) => {
+      if (req.body[field] !== undefined) {
+        updates[field] = req.body[field];
+      }
+    });
+
+    task = await Task.findByIdAndUpdate(req.params.id, updates, {
       new: true,
       runValidators: true,
     })
@@ -120,6 +138,15 @@ const addTaskComment = async (req, res) => {
     const task = await Task.findById(req.params.id);
     if (!task) {
       return res.status(404).json({ success: false, message: 'Task not found' });
+    }
+
+    const proj = await Project.findById(task.project);
+    if (!proj) {
+      return res.status(404).json({ success: false, message: 'Project not found' });
+    }
+
+    if (!isProjectMember(proj, req.user._id)) {
+      return res.status(403).json({ success: false, message: 'Not authorized to comment on this task' });
     }
 
     task.comments.push({

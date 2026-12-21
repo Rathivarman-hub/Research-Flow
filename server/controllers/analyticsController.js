@@ -1,8 +1,11 @@
 import Project from '../models/Project.js';
 import Task from '../models/Task.js';
-import Report from '../models/Report.js';
 import User from '../models/User.js';
 import Repository from '../models/Repository.js';
+import {
+  getProjectAssessmentReports,
+  formatScoreHistory,
+} from '../services/reportingService.js';
 
 
 // @desc    Get dashboard metrics & analytics for project
@@ -39,36 +42,33 @@ const getProjectAnalytics = async (req, res) => {
       completed: completedCount,
     }));
 
-    // Historical quality scores (reports)
-    const reports = await Report.find({ project: projectId, type: 'Assessment' })
-      .sort({ createdAt: 1 })
-      .limit(6);
+    // Historical quality scores (last 6 assessment reports in chronological order)
+    const latestReports = await getProjectAssessmentReports(projectId, {
+      limit: 6,
+      sort: { createdAt: -1 },
+    });
+    const scoreHistory = formatScoreHistory([...latestReports].reverse());
 
-    const scoreHistory = reports.map((r) => ({
-      date: new Date(r.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
-      documentation: r.documentationScore,
-      testing: r.testingScore,
-      git: r.gitScore,
-      collaboration: r.collaborationScore,
-      overall: r.overallScore,
-    }));
-
-    // Fetch repository commits details if connected
-    let commitStats = [];
+    // Fetch real weekly commits from connected repository (no mock fallback)
     const repo = await Repository.findOne({ project: projectId });
-    if (repo && repo.weeklyContributions) {
-      commitStats = repo.weeklyContributions;
-    } else {
-      // Mock defaults
-      commitStats = [
-        { week: 'W1', commits: 2 },
-        { week: 'W2', commits: 5 },
-        { week: 'W3', commits: 8 },
-        { week: 'W4', commits: 4 },
-        { week: 'W5', commits: 9 },
-        { week: 'W6', commits: 12 },
-      ];
-    }
+    const repoLinked = Boolean(repo);
+    const commitStats =
+      repo && Array.isArray(repo.weeklyContributions)
+        ? repo.weeklyContributions
+            .filter(
+              (entry) =>
+                entry &&
+                typeof entry === 'object' &&
+                entry.week != null &&
+                String(entry.week).trim() !== ''
+            )
+            .map((entry) => ({
+              week: String(entry.week).trim(),
+              commits: Number.isFinite(Number(entry.commits))
+                ? Number(entry.commits)
+                : 0,
+            }))
+        : [];
 
     res.json({
       success: true,
@@ -83,6 +83,7 @@ const getProjectAnalytics = async (req, res) => {
         productivityData,
         scoreHistory,
         commitStats,
+        repoLinked,
         maturityScore: project.maturityScore,
         maturityLevel: project.maturityLevel,
         healthScore: project.healthScore,

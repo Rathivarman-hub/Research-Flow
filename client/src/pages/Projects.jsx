@@ -6,7 +6,7 @@ import {
   FolderKanban, GitBranch, Users, Goal, Calendar, Plus, 
   Trash2, Edit, ChevronRight, Link2, ExternalLink, RefreshCw 
 } from 'lucide-react';
-import { Container, Row, Col, Card, Button, Badge, Modal, Form, Spinner, ListGroup } from 'react-bootstrap';
+import { Container, Row, Col, Card, Button, Badge, Modal, Form, Spinner, ListGroup, Alert } from 'react-bootstrap';
 import UserAvatar from '../components/UserAvatar';
 
 
@@ -27,7 +27,9 @@ export default function Projects() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [domain, setDomain] = useState('Machine Learning');
-  const [repositoryUrl, setRepositoryUrl] = useState('');
+  const [createRepositoryUrl, setCreateRepositoryUrl] = useState('');
+  const [connectRepoUrl, setConnectRepoUrl] = useState('');
+  const [repoError, setRepoError] = useState(null);
   const [deadline, setDeadline] = useState('');
   const [objectiveInput, setObjectiveInput] = useState('');
   const [objectives, setObjectives] = useState([]);
@@ -86,6 +88,8 @@ export default function Projects() {
 
   const handleSelectProject = (project) => {
     setSelectedProject(project);
+    setRepoError(null);
+    setConnectRepoUrl('');
     fetchGitRepo(project);
     navigate(`/projects?id=${project._id}`);
   };
@@ -110,7 +114,7 @@ export default function Projects() {
         name,
         description,
         domain,
-        repositoryUrl,
+        repositoryUrl: createRepositoryUrl,
         deadline,
         researchObjectives: objectives,
       });
@@ -120,7 +124,7 @@ export default function Projects() {
         // Clear fields
         setName('');
         setDescription('');
-        setRepositoryUrl('');
+        setCreateRepositoryUrl('');
         setDeadline('');
         setObjectives([]);
         
@@ -133,19 +137,21 @@ export default function Projects() {
 
   const handleConnectRepo = async (e) => {
     e.preventDefault();
-    if (!repositoryUrl || !selectedProject) return;
+    if (!connectRepoUrl.trim() || !selectedProject) return;
 
     setRepoLoading(true);
+    setRepoError(null);
     try {
-      const res = await githubAPI.connect(selectedProject._id, repositoryUrl);
+      const res = await githubAPI.connect(selectedProject._id, connectRepoUrl.trim());
       if (res.data.success) {
-        setRepositoryUrl('');
-        fetchGitRepo({ ...selectedProject, repositoryUrl: res.data.data.repoUrl });
+        setConnectRepoUrl('');
+        setGitDetails(res.data.data);
         // Refresh project list to reflect repo URL
         fetchProjects(selectedProject._id);
       }
     } catch (err) {
       console.error(err);
+      setRepoError(err.response?.data?.message || 'Failed to connect GitHub repository');
     } finally {
       setRepoLoading(false);
     }
@@ -359,31 +365,47 @@ export default function Projects() {
                     </div>
 
                     <div className="fw-semibold small mb-2 text-muted">Recent Repository Commits:</div>
-                    <ListGroup variant="flush">
-                      {gitDetails.commits?.slice(0, 3).map((commit, idx) => (
-                        <ListGroup.Item key={idx} className="px-0 py-2 border-0 bg-transparent d-flex justify-content-between align-items-start gap-2">
-                          <div style={{ minWidth: 0 }}>
-                            <div className="text-body small fw-semibold text-truncate">{commit.message}</div>
-                            <span className="text-muted" style={{ fontSize: '11px' }}>by {commit.author}</span>
-                          </div>
-                          <Badge bg="secondary-subtle" className="text-secondary-emphasis" style={{ fontSize: '10px' }}>{commit.sha}</Badge>
-                        </ListGroup.Item>
-                      ))}
-                    </ListGroup>
+                    {!gitDetails.commits || gitDetails.commits.length === 0 ? (
+                      <div className="text-muted small py-2">
+                        {gitDetails.emptyRepository ? 'No commits yet (empty repository).' : 'No commits found.'}
+                      </div>
+                    ) : (
+                      <ListGroup variant="flush">
+                        {gitDetails.commits.slice(0, 5).map((commit, idx) => (
+                          <ListGroup.Item key={commit.sha || idx} className="px-0 py-2 border-0 bg-transparent d-flex justify-content-between align-items-start gap-2">
+                            <div style={{ minWidth: 0 }}>
+                              <div className="text-body small fw-semibold text-truncate">{commit.message}</div>
+                              <span className="text-muted" style={{ fontSize: '11px' }}>
+                                by {commit.author}
+                                {commit.date ? ` • ${new Date(commit.date).toLocaleDateString()}` : ''}
+                              </span>
+                            </div>
+                            <Badge bg="secondary-subtle" className="text-secondary-emphasis" style={{ fontSize: '10px' }}>{commit.sha}</Badge>
+                          </ListGroup.Item>
+                        ))}
+                      </ListGroup>
+                    )}
                   </div>
                 ) : (
-                  <Form onSubmit={handleConnectRepo} className="d-flex gap-2">
-                    <Form.Control
-                      type="url"
-                      placeholder="Paste repository link, e.g. https://github.com/user/project"
-                      value={repositoryUrl}
-                      onChange={(e) => setRepositoryUrl(e.target.value)}
-                      required
-                    />
-                    <Button type="submit" variant="primary" disabled={repoLoading}>
-                      {repoLoading ? <Spinner size="sm" /> : 'Connect'}
-                    </Button>
-                  </Form>
+                  <>
+                    {repoError && (
+                      <Alert variant="danger" className="py-2 small mb-3" dismissible onClose={() => setRepoError(null)}>
+                        {repoError}
+                      </Alert>
+                    )}
+                    <Form onSubmit={handleConnectRepo} className="d-flex gap-2">
+                      <Form.Control
+                        type="text"
+                        placeholder="https://github.com/owner/repo, git@github.com:owner/repo.git, or github.com/owner/repo"
+                        value={connectRepoUrl}
+                        onChange={(e) => setConnectRepoUrl(e.target.value)}
+                        required
+                      />
+                      <Button type="submit" variant="primary" disabled={repoLoading}>
+                        {repoLoading ? <Spinner size="sm" /> : 'Connect'}
+                      </Button>
+                    </Form>
+                  </>
                 )}
               </Card>
             </div>

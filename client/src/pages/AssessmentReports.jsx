@@ -32,6 +32,8 @@ export default function AssessmentReports() {
   // Reports data
   const [assessmentReport, setAssessmentReport] = useState(null);
   const [reproReport, setReproReport] = useState(null);
+  const [scanError, setScanError] = useState(null);
+  const [reproError, setReproError] = useState(null);
 
   // Uploader states
   const [codebaseFile, setCodebaseFile] = useState(null);
@@ -103,6 +105,8 @@ export default function AssessmentReports() {
 
   const handleSelectProject = async (p) => {
     setSelectedProject(p);
+    setScanError(null);
+    setReproError(null);
     await fetchReportsData(p);
   };
 
@@ -112,6 +116,7 @@ export default function AssessmentReports() {
     if (!selectedProject) return;
 
     setScanLoading(true);
+    setScanError(null);
     try {
       let res;
       if (codebaseFile) {
@@ -126,13 +131,22 @@ export default function AssessmentReports() {
         setCodebaseFile(null);
         setAssessmentReport(res.data.data);
         // Refresh selected project details (maturity score)
-        const updatedProj = { ...selectedProject, maturityScore: res.data.project.maturityScore, maturityLevel: res.data.project.maturityLevel };
+        const updatedProj = {
+          ...selectedProject,
+          maturityScore: res.data.project.maturityScore,
+          maturityLevel: res.data.project.maturityLevel,
+          healthScore: res.data.project.healthScore,
+        };
         setSelectedProject(updatedProj);
         setProjects(prev => prev.map(p => p._id === selectedProject._id ? updatedProj : p));
       }
     } catch (err) {
       console.error(err);
-      alert('Scanning failed. Make sure ZIP file format is valid.');
+      const errData = err.response?.data;
+      if (errData?.data && errData.data.status === 'Failed') {
+        setAssessmentReport(errData.data);
+      }
+      setScanError(errData?.message || 'Assessment failed. Upload a valid .zip archive or connect a GitHub repository.');
     } finally {
       setScanLoading(false);
     }
@@ -189,18 +203,19 @@ export default function AssessmentReports() {
     e.preventDefault();
     if (!selectedProject) return;
 
+    if (!reproFiles || reproFiles.length === 0) {
+      setReproError('Please select at least one manifest, notebook (.ipynb), or .zip archive to audit.');
+      return;
+    }
+
     setScanLoading(true);
+    setReproError(null);
     try {
-      let res;
-      if (reproFiles.length > 0) {
-        const formData = new FormData();
-        Array.from(reproFiles).forEach(file => {
-          formData.append('files', file);
-        });
-        res = await reproducibilityAPI.check(selectedProject._id, formData);
-      } else {
-        res = await reproducibilityAPI.checkSimulated(selectedProject._id);
-      }
+      const formData = new FormData();
+      Array.from(reproFiles).forEach(file => {
+        formData.append('files', file);
+      });
+      const res = await reproducibilityAPI.check(selectedProject._id, formData);
 
       if (res.data.success) {
         setReproFiles([]);
@@ -208,6 +223,11 @@ export default function AssessmentReports() {
       }
     } catch (err) {
       console.error(err);
+      const errData = err.response?.data;
+      if (errData?.data && errData.data.status === 'Failed') {
+        setReproReport(errData.data);
+      }
+      setReproError(errData?.message || 'Reproducibility audit failed.');
     } finally {
       setScanLoading(false);
     }
@@ -221,20 +241,24 @@ export default function AssessmentReports() {
     );
   }
 
-  // Quality assessment chart mapping
+  // Quality assessment chart mapping (never pass null to Chart.js Radar)
+  const categoryEntries = [
+    { label: 'Documentation', value: assessmentReport?.documentationScore },
+    { label: 'Testing', value: assessmentReport?.testingScore },
+    { label: 'Git Versioning', value: assessmentReport?.gitScore },
+    { label: 'Collaboration', value: assessmentReport?.collaborationScore },
+  ];
+
   const chartData = {
-    labels: ['Documentation', 'Testing', 'Git Versioning', 'Collaboration'],
+    labels: categoryEntries.map((entry) =>
+      typeof entry.value === 'number' ? entry.label : `${entry.label} (Unmeasured)`
+    ),
     datasets: [
       {
         label: 'Quality Score (%)',
-        data: assessmentReport
-          ? [
-              assessmentReport.documentationScore,
-              assessmentReport.testingScore,
-              assessmentReport.gitScore,
-              assessmentReport.collaborationScore,
-            ]
-          : [0, 0, 0, 0],
+        data: categoryEntries.map((entry) =>
+          typeof entry.value === 'number' ? entry.value : 0
+        ),
         backgroundColor: 'rgba(99, 102, 241, 0.2)',
         borderColor: 'rgba(99, 102, 241, 1)',
         borderWidth: 2,
@@ -278,23 +302,29 @@ export default function AssessmentReports() {
                     <span>Trigger Codebase Scan</span>
                   </h4>
                   <p className="text-muted small">
-                    Run an automated RSE readiness sweep. By default, it runs a simulated validation on the connected repository URL. Upload a ZIP file containing the project source folder structure to perform an actual parse.
+                    Run a deterministic RSE readiness assessment using a connected public GitHub repository, an uploaded codebase <code>.zip</code> archive, or both merged together. At least one valid evidence source is required.
                   </p>
+
+                  {scanError && (
+                    <Alert variant="danger" className="py-2 small mt-3 mb-0" dismissible onClose={() => setScanError(null)}>
+                      {scanError}
+                    </Alert>
+                  )}
 
                   <Form onSubmit={handleScanCodebase} className="mt-4 border-top pt-4">
                     <Form.Group className="mb-4" controlId="codebaseZip">
-                      <Form.Label className="small fw-semibold">Upload Codebase ZIP (Optional)</Form.Label>
+                      <Form.Label className="small fw-semibold">Upload Codebase ZIP (Optional if GitHub linked)</Form.Label>
                       <Form.Control 
                         type="file" 
                         accept=".zip"
                         onChange={(e) => setCodebaseFile(e.target.files[0])}
                       />
-                      <Form.Text className="text-muted small">Only standard .zip archives supported.</Form.Text>
+                      <Form.Text className="text-muted small">Only standard .zip archives supported (node_modules, .git, dist, build, etc. ignored).</Form.Text>
                     </Form.Group>
 
                     <Button type="submit" className="w-100 btn-glow-primary py-2 fw-semibold d-flex align-items-center justify-content-center gap-2" disabled={scanLoading}>
                       {scanLoading ? <Spinner size="sm" /> : <RefreshCw size={16} />}
-                      <span>{codebaseFile ? 'Scan Zipped Directory' : 'Simulate Scan'}</span>
+                      <span>{codebaseFile ? 'Assess Zipped Codebase' : 'Assess Connected GitHub Repo'}</span>
                     </Button>
                   </Form>
                 </Card>
@@ -306,45 +336,120 @@ export default function AssessmentReports() {
                   <h4 className="font-display fw-bold mb-3">Assessment Metrics Overview</h4>
                   {assessmentReport ? (
                     <div>
-                      <div className="d-flex justify-content-between align-items-center mb-4">
+                      <div className="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
                         <div>
                           <div className="fw-semibold">Overall Software Quality Score</div>
-                          <h2 className="display-5 font-display fw-bold text-primary mb-0">{assessmentReport.overallScore}%</h2>
+                          <h2 className={`display-5 font-display fw-bold mb-0 ${assessmentReport.status === 'Failed' ? 'text-danger' : 'text-primary'}`}>
+                            {assessmentReport.overallScore}%
+                          </h2>
+                          {assessmentReport.details?.evidenceSources?.length > 0 && (
+                            <div className="d-flex gap-1.5 flex-wrap mt-1">
+                              {assessmentReport.details.evidenceSources.map((src, idx) => (
+                                <Badge key={idx} bg="secondary-subtle" className="text-secondary-emphasis" style={{ fontSize: '10px' }}>
+                                  Source: {src}
+                                </Badge>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                        <MaturityBadge score={assessmentReport.overallScore} />
+                        <MaturityBadge score={assessmentReport.overallScore} status={assessmentReport.status} />
                       </div>
 
-                      <Row className="align-items-center">
-                        <Col md={6}>
-                          <div style={{ height: '240px', position: 'relative' }}>
-                            <Radar 
-                              data={chartData} 
-                              options={{
-                                scales: {
-                                  r: {
-                                    angleLines: { display: true },
-                                    suggestedMin: 0,
-                                    suggestedMax: 100
-                                  }
-                                },
-                                plugins: { legend: { display: false } },
-                                maintainAspectRatio: false
-                              }} 
-                            />
-                          </div>
-                        </Col>
-                        <Col md={6}>
-                          <div className="fw-semibold small text-muted mb-2">Scan Details:</div>
-                          <ul className="ps-3 mb-0 text-muted small" style={{ listStyleType: 'circle' }}>
-                            <li className="mb-1.5">README Found: <strong>{assessmentReport.details?.readmeFound ? 'Yes' : 'No'}</strong></li>
-                            <li className="mb-1.5">API Documentation: <strong>{assessmentReport.details?.apiDocsFound ? 'Yes' : 'No'}</strong></li>
-                            <li className="mb-1.5">Installation Guides: <strong>{assessmentReport.details?.installGuideFound ? 'Yes' : 'No'}</strong></li>
-                            <li className="mb-1.5">Test Suite files count: <strong>{assessmentReport.details?.testFilesCount}</strong></li>
-                            <li className="mb-1.5">Test Runner detected: <strong>{assessmentReport.details?.testFrameworkDetected}</strong></li>
-                            <li className="mb-1.5">Version Control detected: <strong>{assessmentReport.details?.gitRepoDetected ? 'Yes' : 'No'}</strong></li>
-                          </ul>
-                        </Col>
-                      </Row>
+                      {assessmentReport.status === 'Failed' ? (
+                        <Alert variant="danger" className="mb-3 small">
+                          <div className="fw-semibold mb-1">Assessment Failed</div>
+                          <div>{assessmentReport.details?.failureReason || 'Insufficient readable evidence found to score this project.'}</div>
+                        </Alert>
+                      ) : (
+                        <Row className="align-items-center mb-3">
+                          <Col md={6}>
+                            <div style={{ height: '240px', position: 'relative' }}>
+                              <Radar 
+                                data={chartData} 
+                                options={{
+                                  scales: {
+                                    r: {
+                                      angleLines: { display: true },
+                                      suggestedMin: 0,
+                                      suggestedMax: 100
+                                    }
+                                  },
+                                  plugins: { legend: { display: false } },
+                                  maintainAspectRatio: false
+                                }} 
+                              />
+                            </div>
+                          </Col>
+                          <Col md={6}>
+                            <div className="fw-semibold small text-muted mb-2">Scan Details:</div>
+                            <ul className="ps-3 mb-0 text-muted small" style={{ listStyleType: 'circle' }}>
+                              <li className="mb-1.5">README Found: <strong>{assessmentReport.details?.readmeFound ? 'Yes' : 'No'}</strong></li>
+                              <li className="mb-1.5">API Documentation: <strong>{assessmentReport.details?.apiDocsFound ? 'Yes' : 'No'}</strong></li>
+                              <li className="mb-1.5">Installation Guides: <strong>{assessmentReport.details?.installGuideFound ? 'Yes' : 'No'}</strong></li>
+                              <li className="mb-1.5">LICENSE Found: <strong>{assessmentReport.details?.licenseFound ? 'Yes' : 'No'}</strong></li>
+                              <li className="mb-1.5">CI Workflow Found: <strong>{assessmentReport.details?.ciFound ? 'Yes' : 'No'}</strong></li>
+                              <li className="mb-1.5">Test Suite files count: <strong>{assessmentReport.details?.testFilesCount ?? 0}</strong></li>
+                              <li className="mb-1.5">Test Runner detected: <strong>{assessmentReport.details?.testFrameworkDetected || 'None'}</strong></li>
+                              <li className="mb-1.5">Version Control detected: <strong>{assessmentReport.details?.gitRepoDetected ? 'Yes' : 'No'}</strong></li>
+                            </ul>
+                          </Col>
+                        </Row>
+                      )}
+
+                      {assessmentReport.details?.unmeasurable?.length > 0 && (
+                        <Alert variant="secondary" className="py-2 px-3 mb-3 small">
+                          <strong>Unmeasured categories (excluded from average):</strong>{' '}
+                          {assessmentReport.details.unmeasurable.join(', ')}
+                        </Alert>
+                      )}
+
+                      {assessmentReport.details?.fileBreakdown && (
+                        <div className="d-flex flex-wrap gap-2 mb-3">
+                          <Badge bg="body-secondary" className="text-body border">Total: {assessmentReport.details.fileBreakdown.totalFiles}</Badge>
+                          <Badge bg="primary-subtle" className="text-primary-emphasis">Source: {assessmentReport.details.fileBreakdown.sourceFiles}</Badge>
+                          <Badge bg="info-subtle" className="text-info-emphasis">Docs: {assessmentReport.details.fileBreakdown.docFiles}</Badge>
+                          <Badge bg="success-subtle" className="text-success-emphasis">Tests: {assessmentReport.details.fileBreakdown.testFiles}</Badge>
+                          <Badge bg="warning-subtle" className="text-warning-emphasis">Config: {assessmentReport.details.fileBreakdown.configFiles}</Badge>
+                          <Badge bg="secondary-subtle" className="text-secondary-emphasis">CI: {assessmentReport.details.fileBreakdown.ciFiles}</Badge>
+                        </div>
+                      )}
+
+                      {(assessmentReport.details?.strengths?.length > 0 ||
+                        assessmentReport.details?.weaknesses?.length > 0 ||
+                        assessmentReport.details?.recommendations?.length > 0) && (
+                        <Row className="g-3 border-top pt-3 mt-1">
+                          {assessmentReport.details?.strengths?.length > 0 && (
+                            <Col md={4}>
+                              <div className="fw-semibold small text-success mb-1">Strengths</div>
+                              <ul className="ps-3 mb-0 small text-muted">
+                                {assessmentReport.details.strengths.map((item, idx) => (
+                                  <li key={idx} className="mb-1">{item}</li>
+                                ))}
+                              </ul>
+                            </Col>
+                          )}
+                          {assessmentReport.details?.weaknesses?.length > 0 && (
+                            <Col md={4}>
+                              <div className="fw-semibold small text-danger mb-1">Weaknesses</div>
+                              <ul className="ps-3 mb-0 small text-muted">
+                                {assessmentReport.details.weaknesses.map((item, idx) => (
+                                  <li key={idx} className="mb-1">{item}</li>
+                                ))}
+                              </ul>
+                            </Col>
+                          )}
+                          {assessmentReport.details?.recommendations?.length > 0 && (
+                            <Col md={4}>
+                              <div className="fw-semibold small text-primary mb-1">Recommendations</div>
+                              <ul className="ps-3 mb-0 small text-muted">
+                                {assessmentReport.details.recommendations.map((item, idx) => (
+                                  <li key={idx} className="mb-1">{item}</li>
+                                ))}
+                              </ul>
+                            </Col>
+                          )}
+                        </Row>
+                      )}
                     </div>
                   ) : (
                     <div className="text-center py-5 text-muted">No assessment reports found. Trigger a scan above to calculate quality scores.</div>
@@ -433,23 +538,29 @@ export default function AssessmentReports() {
                     <span>Check Environment Configs</span>
                   </h4>
                   <p className="text-muted small">
-                    Audit files like <code>requirements.txt</code>, <code>package.json</code>, <code>Dockerfile</code>, or <code>.env</code> configurations to detect unpinned dependencies, credential leakage, or missing runtime packaging.
+                    Audit manifests (<code>Dockerfile</code>, <code>requirements.txt</code>, <code>package.json</code>, <code>environment.yml</code>, <code>.env.example</code>), Jupyter notebooks (<code>.ipynb</code>), or a <code>.zip</code> archive for pinned dependencies, secret leaks, pairing, and notebook execution health.
                   </p>
+
+                  {reproError && (
+                    <Alert variant="danger" className="py-2 small mt-3 mb-0" dismissible onClose={() => setReproError(null)}>
+                      {reproError}
+                    </Alert>
+                  )}
 
                   <Form onSubmit={handleReproducibilityCheck} className="mt-4 border-top pt-4">
                     <Form.Group className="mb-4" controlId="reproFilesInput">
-                      <Form.Label className="small fw-semibold">Select Configuration Files (Optional)</Form.Label>
+                      <Form.Label className="small fw-semibold">Select Files to Audit (up to 5 files, max 50 MB each)</Form.Label>
                       <Form.Control 
                         type="file" 
                         multiple
                         onChange={(e) => setReproFiles(e.target.files)}
                       />
-                      <Form.Text className="text-muted small">Select multiple files (requirements.txt, Dockerfile, etc.) together.</Form.Text>
+                      <Form.Text className="text-muted small">Upload manifests, .ipynb notebooks, manuscripts/datasets, or a .zip archive.</Form.Text>
                     </Form.Group>
 
                     <Button type="submit" className="w-100 btn-glow-primary py-2 fw-semibold d-flex align-items-center justify-content-center gap-2" disabled={scanLoading}>
                       {scanLoading ? <Spinner size="sm" /> : <Terminal size={16} />}
-                      <span>{reproFiles.length > 0 ? 'Run File Audit' : 'Simulate Audit'}</span>
+                      <span>Run Reproducibility Audit</span>
                     </Button>
                   </Form>
                 </Card>
@@ -460,40 +571,81 @@ export default function AssessmentReports() {
                   <h4 className="font-display fw-bold mb-3">Reproducibility Report</h4>
                   {reproReport ? (
                     <div>
-                      <div className="d-flex justify-content-between align-items-center mb-3">
+                      <div className="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
                         <div>
                           <div className="fw-semibold">Reproducibility Score</div>
-                          <h2 className="display-6 font-display fw-bold text-primary mb-0">{reproReport.overallScore}/100</h2>
+                          <h2 className={`display-6 font-display fw-bold mb-0 ${reproReport.status === 'Failed' ? 'text-danger' : 'text-primary'}`}>
+                            {reproReport.overallScore}/100
+                          </h2>
                         </div>
-                        <Badge bg={reproReport.reproducibilityReport?.readinessRating === 'High' ? 'success' : 
-                                  reproReport.reproducibilityReport?.readinessRating === 'Medium' ? 'warning' : 'danger'} className="px-3 py-2">
-                          {reproReport.reproducibilityReport?.readinessRating} Readiness
+                        <Badge bg={
+                          reproReport.status === 'Failed' || reproReport.reproducibilityReport?.readinessRating === 'Failed' ? 'danger' :
+                          reproReport.reproducibilityReport?.readinessRating === 'High' ? 'success' : 
+                          reproReport.reproducibilityReport?.readinessRating === 'Medium' ? 'warning' : 'danger'
+                        } className="px-3 py-2">
+                          {reproReport.status === 'Failed' ? 'Failed (Manifest Gate)' : `${reproReport.reproducibilityReport?.readinessRating} Readiness`}
                         </Badge>
                       </div>
 
                       {/* File Audited indicators */}
-                      <div className="d-flex gap-2.5 flex-wrap mb-4">
+                      <div className="d-flex gap-2 flex-wrap mb-4">
                         <span className={`badge ${reproReport.reproducibilityReport?.dockerFilePresent ? 'bg-success' : 'bg-danger-subtle text-danger-emphasis border'}`}>
-                          {reproReport.reproducibilityReport?.dockerFilePresent ? '✓ Dockerfile Present' : '✗ Dockerfile Missing'}
+                          {reproReport.reproducibilityReport?.dockerFilePresent ? '✓ Dockerfile' : '✗ Dockerfile Missing'}
                         </span>
-                        <span className={`badge ${reproReport.reproducibilityReport?.requirementsTxtPresent || reproReport.reproducibilityReport?.packageJsonPresent ? 'bg-success' : 'bg-danger-subtle text-danger-emphasis border'}`}>
-                          {reproReport.reproducibilityReport?.requirementsTxtPresent ? '✓ requirements.txt Present' : 
-                           reproReport.reproducibilityReport?.packageJsonPresent ? '✓ package.json Present' : '✗ Dependency manifest missing'}
+                        <span className={`badge ${reproReport.reproducibilityReport?.requirementsTxtPresent ? 'bg-success' : 'bg-secondary-subtle text-secondary-emphasis border'}`}>
+                          {reproReport.reproducibilityReport?.requirementsTxtPresent ? '✓ requirements.txt' : '— requirements.txt'}
+                        </span>
+                        <span className={`badge ${reproReport.reproducibilityReport?.packageJsonPresent ? 'bg-success' : 'bg-secondary-subtle text-secondary-emphasis border'}`}>
+                          {reproReport.reproducibilityReport?.packageJsonPresent ? '✓ package.json' : '— package.json'}
+                        </span>
+                        <span className={`badge ${reproReport.reproducibilityReport?.environmentYmlPresent ? 'bg-success' : 'bg-secondary-subtle text-secondary-emphasis border'}`}>
+                          {reproReport.reproducibilityReport?.environmentYmlPresent ? '✓ environment.yml' : '— environment.yml'}
                         </span>
                         <span className={`badge ${reproReport.reproducibilityReport?.envExamplePresent ? 'bg-success' : 'bg-warning-subtle text-warning-emphasis border'}`}>
-                          {reproReport.reproducibilityReport?.envExamplePresent ? '✓ .env config Present' : '⚠ .env configs Missing'}
+                          {reproReport.reproducibilityReport?.envExamplePresent ? '✓ .env config' : '⚠ .env Missing'}
                         </span>
                       </div>
+
+                      {/* Score Deductions */}
+                      {reproReport.reproducibilityReport?.deductions?.length > 0 && (
+                        <div className="mb-3">
+                          <div className="fw-semibold small text-muted mb-2">Score Deductions</div>
+                          <ul className="list-group list-group-flush border rounded-3 overflow-hidden">
+                            {reproReport.reproducibilityReport.deductions.map((ded, idx) => (
+                              <li key={idx} className="list-group-item d-flex justify-content-between align-items-center py-2 px-3 small bg-transparent">
+                                <span>{ded.reason}</span>
+                                <Badge bg="danger-subtle" className="text-danger-emphasis ms-2">-{ded.points}</Badge>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {/* Warnings */}
+                      {reproReport.reproducibilityReport?.warnings?.length > 0 && (
+                        <div className="mt-3">
+                          <div className="fw-semibold small text-muted mb-2 d-flex align-items-center gap-1.5">
+                            <AlertTriangle size={14} className="text-danger" />
+                            <span>Warnings ({reproReport.reproducibilityReport.warnings.length})</span>
+                          </div>
+                          {reproReport.reproducibilityReport.warnings.map((w, idx) => (
+                            <Alert key={idx} variant="danger" className="py-2 px-3 mb-2 small d-flex align-items-start gap-2">
+                              <span>•</span>
+                              <span>{w}</span>
+                            </Alert>
+                          ))}
+                        </div>
+                      )}
 
                       {/* Suggestions list */}
                       {reproReport.reproducibilityReport?.suggestions?.length > 0 && (
                         <div className="mt-3">
                           <div className="fw-semibold small text-muted mb-2 d-flex align-items-center gap-1.5">
                             <AlertTriangle size={14} className="text-warning" />
-                            <span>Recommendations & Warnings</span>
+                            <span>Recommendations</span>
                           </div>
                           {reproReport.reproducibilityReport.suggestions.map((suggestion, idx) => (
-                            <Alert key={idx} variant="warning" className="py-2.5 px-3 mb-2 small d-flex align-items-start gap-2">
+                            <Alert key={idx} variant="warning" className="py-2 px-3 mb-2 small d-flex align-items-start gap-2">
                               <span>•</span>
                               <span>{suggestion}</span>
                             </Alert>
@@ -503,20 +655,78 @@ export default function AssessmentReports() {
 
                       {/* Unpinned Dependencies detail */}
                       {reproReport.reproducibilityReport?.unversionedDependencies?.length > 0 && (
-                        <div className="mt-4">
+                        <div className="mt-3">
                           <div className="fw-semibold small text-muted mb-2">Unpinned dependencies detected ({reproReport.reproducibilityReport.unversionedDependencies.length})</div>
                           <div className="d-flex flex-wrap gap-1.5">
                             {reproReport.reproducibilityReport.unversionedDependencies.map((dep, idx) => (
                               <Badge key={idx} bg="danger-subtle" className="text-danger-emphasis p-2" style={{ fontSize: '11px' }}>
-                                {dep.name} ({dep.type})
+                                {dep.name} ({dep.type}: {dep.version})
                               </Badge>
                             ))}
                           </div>
                         </div>
                       )}
+
+                      {/* Conflicting Versions */}
+                      {reproReport.reproducibilityReport?.conflictingVersions?.length > 0 && (
+                        <div className="mt-3">
+                          <div className="fw-semibold small text-danger mb-2">Conflicting / Obsolete Versions</div>
+                          {reproReport.reproducibilityReport.conflictingVersions.map((item, idx) => (
+                            <Alert key={idx} variant="danger" className="py-2 px-3 mb-2 small">{item}</Alert>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Notebook Metrics */}
+                      {reproReport.reproducibilityReport?.notebookReports?.length > 0 && (
+                        <div className="mt-4 border-top pt-3">
+                          <div className="fw-semibold small text-muted mb-2">
+                            Jupyter Notebook Inspection ({reproReport.reproducibilityReport.notebookReports.length})
+                          </div>
+                          {reproReport.reproducibilityReport.notebookReports.map((nb, idx) => (
+                            <div key={idx} className="border rounded-3 p-3 mb-2 bg-body-tertiary small">
+                              <div className="d-flex justify-content-between align-items-center mb-2">
+                                <span className="fw-semibold">{nb.fileName}</span>
+                                <Badge bg={nb.valid ? 'success' : 'danger'}>
+                                  {nb.valid ? `nbformat ${nb.nbformat ?? '?'}` : 'Invalid'}
+                                </Badge>
+                              </div>
+                              <div className="d-flex flex-wrap gap-2 mb-2">
+                                <Badge bg="secondary-subtle" className="text-secondary-emphasis">Cells: {nb.totalCells}</Badge>
+                                <Badge bg="primary-subtle" className="text-primary-emphasis">Code: {nb.codeCells}</Badge>
+                                <Badge bg="info-subtle" className="text-info-emphasis">Markdown: {nb.markdownCells}</Badge>
+                                <Badge bg="success-subtle" className="text-success-emphasis">Executed: {nb.executedCells}</Badge>
+                                <Badge bg="warning-subtle" className="text-warning-emphasis">Unexecuted: {nb.unexecutedCells}</Badge>
+                                <Badge bg="secondary-subtle" className="text-secondary-emphasis">Missing outputs: {nb.missingOutputCells}</Badge>
+                                <Badge bg={nb.hasCrossCellStateDependence ? 'warning' : 'success'}>
+                                  Cross-cell state: {nb.hasCrossCellStateDependence ? 'Yes' : 'No'}
+                                </Badge>
+                                <Badge bg={nb.usesRandomness && !nb.hasFixedSeed ? 'danger' : 'success'}>
+                                  RNG Seed: {nb.usesRandomness ? (nb.hasFixedSeed ? 'Seeded' : 'Unseeded') : 'None used'}
+                                </Badge>
+                              </div>
+                              {nb.executionOrderIssues?.length > 0 && (
+                                <div className="text-warning mt-1">
+                                  <strong>Execution order:</strong> {nb.executionOrderIssues.join(' ')}
+                                </div>
+                              )}
+                              {nb.missingDependencies?.length > 0 && (
+                                <div className="text-danger mt-1">
+                                  <strong>Undeclared imports:</strong> {nb.missingDependencies.join(', ')}
+                                </div>
+                              )}
+                              {nb.missingEnvKeys?.length > 0 && (
+                                <div className="text-danger mt-1">
+                                  <strong>Missing .env keys:</strong> {nb.missingEnvKeys.join(', ')}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ) : (
-                    <div className="text-center py-5 text-muted">No reproducibility reports found. Trigger an environment audit above to verify build locks.</div>
+                    <div className="text-center py-5 text-muted">No reproducibility reports found. Upload environment files above to run a deterministic audit.</div>
                   )}
                 </Card>
               </Col>

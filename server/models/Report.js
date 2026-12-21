@@ -6,11 +6,17 @@ const reportSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Project',
       required: true,
+      index: true,
     },
     type: {
       type: String,
       enum: ['Assessment', 'Reproducibility'],
       required: true,
+    },
+    status: {
+      type: String,
+      enum: ['Completed', 'Failed'],
+      default: 'Completed',
     },
     documentationScore: {
       type: Number,

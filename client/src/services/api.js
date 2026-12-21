@@ -34,6 +34,19 @@ API.interceptors.response.use(
       }
     }
 
+    if (status >= 500) {
+      window.dispatchEvent(
+        new CustomEvent('api-error', {
+          detail: {
+            status,
+            message:
+              error.response?.data?.message ||
+              'A server error occurred. Please try again later.',
+          },
+        })
+      );
+    }
+
     return Promise.reject(error);
   }
 );
@@ -81,7 +94,8 @@ export const assessmentAPI = {
 export const aiAPI = {
   generateDoc: (projectId, data) => API.post(`/ai/generate-doc/${projectId}`, data),
   exportPdf: (data) => API.post('/ai/export-pdf', data, { responseType: 'blob' }),
-  mentorChat: (message, chatHistory) => API.post('/ai/mentor-chat', { message, chatHistory }),
+  mentorChat: (message, chatHistory, projectId = null) =>
+    API.post('/ai/mentor-chat', projectId ? { message, chatHistory, projectId } : { message, chatHistory }),
 };
 
 export const reproducibilityAPI = {
@@ -120,6 +134,13 @@ export const notebookAPI = {
 export const analyticsAPI = {
   getProject: (projectId) => API.get(`/analytics/project/${projectId}`),
   getLeaderboard: () => API.get('/analytics/leaderboard'),
+};
+
+export const learningAPI = {
+  getModules: () => API.get('/learning/modules'),
+  getModule: (id) => API.get(`/learning/modules/${id}`),
+  submitQuiz: (id, answers) => API.post(`/learning/modules/${id}/quiz`, { answers }),
+  markComplete: (id) => API.post(`/learning/modules/${id}/complete`),
 };
 
 export default API;

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { projectAPI, analyticsAPI } from '../services/api';
-import { BarChart3, Trophy, CheckSquare, Sparkles, FolderGit } from 'lucide-react';
-import { Container, Row, Col, Card, Form, Table, Spinner, Badge } from 'react-bootstrap';
+import UserAvatar from '../components/UserAvatar';
+import { BarChart3, Trophy, CheckSquare, Users, Layers, FolderGit } from 'lucide-react';
+import { Row, Col, Card, Form, Table, Spinner, Badge, Alert } from 'react-bootstrap';
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, LineElement, PointElement, Title, Tooltip, Legend, ArcElement } from 'chart.js';
 import { Bar, Line, Doughnut } from 'react-chartjs-2';
 
@@ -25,18 +26,25 @@ export default function AnalyticsPage() {
   const [analytics, setAnalytics] = useState(null);
   const [leaderboard, setLeaderboard] = useState([]);
   const [platformStats, setPlatformStats] = useState(null);
+  const [error, setError] = useState('');
 
   const location = useLocation();
 
   const fetchAnalyticsData = async (project) => {
     if (!project) return;
+    setError('');
     try {
       const res = await analyticsAPI.getProject(project._id);
       if (res.data.success) {
         setAnalytics(res.data.data);
+      } else {
+        setAnalytics(null);
+        setError(res.data.message || 'Failed to load project analytics.');
       }
     } catch (err) {
       console.error(err);
+      setAnalytics(null);
+      setError(err.response?.data?.message || 'Failed to load project analytics.');
     }
   };
 
@@ -94,16 +102,33 @@ export default function AnalyticsPage() {
     );
   }
 
+  const safeTaskStats = analytics?.taskStats || {
+    todo: 0,
+    inProgress: 0,
+    review: 0,
+    completed: 0,
+  };
+  const safeProductivity = Array.isArray(analytics?.productivityData)
+    ? analytics.productivityData
+    : [];
+  const safeCommitStats = Array.isArray(analytics?.commitStats)
+    ? analytics.commitStats
+    : [];
+  const safeScoreHistory = Array.isArray(analytics?.scoreHistory)
+    ? analytics.scoreHistory
+    : [];
+  const isRepoLinked = Boolean(analytics?.repoLinked);
+
   // 1. Task progress Doughnut config
   const taskProgressData = analytics ? {
     labels: ['Todo', 'In Progress', 'Review', 'Completed'],
     datasets: [
       {
         data: [
-          analytics.taskStats.todo,
-          analytics.taskStats.inProgress,
-          analytics.taskStats.review,
-          analytics.taskStats.completed,
+          safeTaskStats.todo,
+          safeTaskStats.inProgress,
+          safeTaskStats.review,
+          safeTaskStats.completed,
         ],
         backgroundColor: [
           'rgba(245, 158, 11, 0.65)',  // amber
@@ -124,11 +149,11 @@ export default function AnalyticsPage() {
 
   // 2. Productivity Bar config
   const productivityData = analytics ? {
-    labels: analytics.productivityData.map(d => d.name),
+    labels: safeProductivity.map(d => d.name),
     datasets: [
       {
         label: 'Tasks Completed',
-        data: analytics.productivityData.map(d => d.completed),
+        data: safeProductivity.map(d => d.completed),
         backgroundColor: 'rgba(99, 102, 241, 0.6)',
         borderColor: 'rgba(99, 102, 241, 1)',
         borderWidth: 1,
@@ -137,12 +162,12 @@ export default function AnalyticsPage() {
   } : null;
 
   // 3. Weekly Commits Line config
-  const commitData = analytics ? {
-    labels: analytics.commitStats.map(d => d.week),
+  const commitData = safeCommitStats.length > 0 ? {
+    labels: safeCommitStats.map(d => d.week),
     datasets: [
       {
         label: 'Commits',
-        data: analytics.commitStats.map(d => d.commits),
+        data: safeCommitStats.map(d => d.commits),
         borderColor: 'rgba(16, 185, 129, 1)',
         backgroundColor: 'rgba(16, 185, 129, 0.1)',
         fill: true,
@@ -151,27 +176,27 @@ export default function AnalyticsPage() {
     ]
   } : null;
 
-  // 4. Quality score historical Trends Line config
-  const historyData = analytics ? {
-    labels: analytics.scoreHistory.map(d => d.date),
+  // 4. Quality score historical Trends Line config (last 6 reports)
+  const historyData = safeScoreHistory.length > 0 ? {
+    labels: safeScoreHistory.map(d => d.date),
     datasets: [
       {
         label: 'Overall Grade',
-        data: analytics.scoreHistory.map(d => d.overall),
+        data: safeScoreHistory.map(d => d.overall),
         borderColor: 'rgba(99, 102, 241, 1)',
         backgroundColor: 'rgba(99, 102, 241, 0)',
         tension: 0.1,
       },
       {
         label: 'Testing',
-        data: analytics.scoreHistory.map(d => d.testing),
+        data: safeScoreHistory.map(d => d.testing),
         borderColor: 'rgba(239, 68, 68, 1)',
         backgroundColor: 'rgba(239, 68, 68, 0)',
         tension: 0.1,
       },
       {
         label: 'Documentation',
-        data: analytics.scoreHistory.map(d => d.documentation),
+        data: safeScoreHistory.map(d => d.documentation),
         borderColor: 'rgba(59, 130, 246, 1)',
         backgroundColor: 'rgba(59, 130, 246, 0)',
         tension: 0.1,
@@ -200,6 +225,12 @@ export default function AnalyticsPage() {
           </Form.Select>
         </div>
       </div>
+
+      {error && (
+        <Alert variant="danger" dismissible onClose={() => setError('')} className="mb-4">
+          {error}
+        </Alert>
+      )}
 
       {selectedProject && analytics ? (
         <>
@@ -252,15 +283,22 @@ export default function AnalyticsPage() {
                   <span>Commit Frequency</span>
                 </h5>
                 <div style={{ height: '220px', position: 'relative' }}>
-                  {commitData && (
+                  {commitData ? (
                     <Line 
                       data={commitData} 
                       options={{
                         maintainAspectRatio: false,
                         plugins: { legend: { display: false } },
-                        scales: { y: { beginAtZero: true } }
+                        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
                       }} 
                     />
+                  ) : (
+                    <div className="h-100 d-flex flex-column align-items-center justify-content-center text-center text-muted small px-3">
+                      <FolderGit size={28} className="mb-2 opacity-50" />
+                      {isRepoLinked
+                        ? 'No weekly commit activity recorded yet.'
+                        : 'No GitHub repository linked. Connect a repo on the Projects page to view real commit frequency.'}
+                    </div>
                   )}
                 </div>
               </Card>
@@ -273,10 +311,10 @@ export default function AnalyticsPage() {
               <Card className="glass-card border-0 p-4 shadow-sm">
                 <h5 className="font-display fw-bold mb-3 d-flex align-items-center gap-2">
                   <BarChart3 size={18} className="text-primary" />
-                  <span>Readiness Grade Tracking Trends</span>
+                  <span>Readiness Grade Tracking Trends (Last 6 Reports)</span>
                 </h5>
                 <div style={{ height: '280px', position: 'relative' }}>
-                  {historyData && (
+                  {historyData ? (
                     <Line 
                       data={historyData} 
                       options={{
@@ -284,6 +322,11 @@ export default function AnalyticsPage() {
                         scales: { y: { min: 0, max: 100 } }
                       }} 
                     />
+                  ) : (
+                    <div className="h-100 d-flex flex-column align-items-center justify-content-center text-center text-muted small px-3">
+                      <BarChart3 size={28} className="mb-2 opacity-50" />
+                      No assessment reports yet. Run an assessment to track quality trends across the last 6 reports.
+                    </div>
                   )}
                 </div>
               </Card>
@@ -306,6 +349,38 @@ export default function AnalyticsPage() {
               Compare project achievements across active scholar teams. Scores are calculated by evaluating documentation depth, unit test presence, Docker completeness, and version configurations.
             </p>
 
+            {platformStats && (
+              <Row className="g-3 mb-4">
+                <Col sm={4}>
+                  <div className="border rounded p-3 d-flex align-items-center gap-3">
+                    <Layers size={20} className="text-primary flex-shrink-0" />
+                    <div>
+                      <div className="text-muted small">Total Projects</div>
+                      <div className="fw-bold fs-5">{platformStats.totalProjects ?? 0}</div>
+                    </div>
+                  </div>
+                </Col>
+                <Col sm={4}>
+                  <div className="border rounded p-3 d-flex align-items-center gap-3">
+                    <Users size={20} className="text-success flex-shrink-0" />
+                    <div>
+                      <div className="text-muted small">Total Researchers</div>
+                      <div className="fw-bold fs-5">{platformStats.totalUsers ?? 0}</div>
+                    </div>
+                  </div>
+                </Col>
+                <Col sm={4}>
+                  <div className="border rounded p-3 d-flex align-items-center gap-3">
+                    <CheckSquare size={20} className="text-info flex-shrink-0" />
+                    <div>
+                      <div className="text-muted small">Tasks Completed</div>
+                      <div className="fw-bold fs-5">{platformStats.totalTasksCompleted ?? 0}</div>
+                    </div>
+                  </div>
+                </Col>
+              </Row>
+            )}
+
             <Table responsive hover className="align-middle mb-0">
               <thead>
                 <tr className="text-muted small border-bottom">
@@ -326,7 +401,7 @@ export default function AnalyticsPage() {
                     <td><div className="fw-semibold">{row.projectName}</div></td>
                     <td>
                       <div className="d-flex align-items-center gap-2">
-                        <img src={row.ownerAvatar} alt="Avatar" className="rounded-circle border" style={{ width: '28px', height: '28px', objectFit: 'cover' }} />
+                        <UserAvatar src={row.ownerAvatar} name={row.owner} size={28} />
                         <span className="small">{row.owner}</span>
                       </div>
                     </td>
@@ -335,7 +410,9 @@ export default function AnalyticsPage() {
                     <td>
                       <Badge bg={
                         row.maturityLevel === 'Platinum' ? 'info' :
-                        row.maturityLevel === 'Gold' ? 'warning' : 'secondary'
+                        row.maturityLevel === 'Gold' ? 'warning' :
+                        row.maturityLevel === 'Failed' ? 'danger' :
+                        row.maturityLevel === 'Bronze' ? 'dark' : 'secondary'
                       } className="px-2.5 py-1.5 font-display fw-bold">
                         {row.maturityLevel} ({row.maturityScore}%)
                       </Badge>

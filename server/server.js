@@ -15,12 +15,19 @@ import githubRoutes from './routes/githubRoutes.js';
 import collaborationRoutes from './routes/collaborationRoutes.js';
 import notebookRoutes from './routes/notebookRoutes.js';
 import analyticsRoutes from './routes/analyticsRoutes.js';
+import learningRoutes from './routes/learningRoutes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Load env vars
 dotenv.config();
+
+// Fail fast if JWT_SECRET is missing
+if (!process.env.JWT_SECRET) {
+  console.error('FATAL: JWT_SECRET environment variable is not set. Exiting.');
+  process.exit(1);
+}
 
 // Connect to database
 connectDB();
@@ -48,6 +55,7 @@ app.use('/api/github', githubRoutes);
 app.use('/api/collaboration', collaborationRoutes);
 app.use('/api/notebooks', notebookRoutes);
 app.use('/api/analytics', analyticsRoutes);
+app.use('/api/learning', learningRoutes);
 
 // Basic testing route
 app.get('/', (req, res) => {
@@ -57,7 +65,8 @@ app.get('/', (req, res) => {
 // Error handling middleware
 app.use((err, req, res, next) => {
   console.error(err.stack);
-  res.status(err.status || 500).json({
+  const status = err.name === 'MulterError' ? 400 : err.status || 500;
+  res.status(status).json({
     success: false,
     message: err.message || 'Server Error',
   });

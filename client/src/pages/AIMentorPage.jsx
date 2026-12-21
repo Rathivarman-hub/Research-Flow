@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { aiAPI } from '../services/api';
+import { useLocation } from 'react-router-dom';
+import { aiAPI, projectAPI } from '../services/api';
 import { MessageSquare, Send, Compass, User, Sparkles, BookOpen } from 'lucide-react';
-import { Container, Row, Col, Card, Button, Form, Spinner, ListGroup } from 'react-bootstrap';
+import { Container, Row, Col, Card, Button, Form, Spinner, ListGroup, Badge } from 'react-bootstrap';
 
 export default function AIMentorPage() {
   const [messages, setMessages] = useState([
@@ -12,7 +13,29 @@ export default function AIMentorPage() {
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [projects, setProjects] = useState([]);
+  const [selectedProjectId, setSelectedProjectId] = useState('');
   const messagesEndRef = useRef(null);
+  const location = useLocation();
+
+  useEffect(() => {
+    const loadProjects = async () => {
+      try {
+        const res = await projectAPI.getAll();
+        if (res.data.success) {
+          setProjects(res.data.data);
+          const urlId = new URLSearchParams(location.search).get('id');
+          if (urlId && res.data.data.some((p) => p._id === urlId)) {
+            setSelectedProjectId(urlId);
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load projects for mentor context:', err);
+      }
+    };
+
+    loadProjects();
+  }, [location.search]);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -34,21 +57,30 @@ export default function AIMentorPage() {
 
     try {
       const history = messages.map(m => ({ role: m.role, text: m.text }));
-      const res = await aiAPI.mentorChat(textToSend, history);
+      const res = await aiAPI.mentorChat(
+        textToSend,
+        history,
+        selectedProjectId || null
+      );
       
       if (res.data.success) {
         setMessages((prev) => [...prev, { role: 'model', text: res.data.data }]);
       }
     } catch (err) {
       console.error(err);
+      const errMsg =
+        err.response?.data?.message ||
+        'Sorry, I encountered an error. Please verify server connections.';
       setMessages((prev) => [
         ...prev,
-        { role: 'model', text: 'Sorry, I encountered an error. Please verify server connections.' },
+        { role: 'model', text: errMsg },
       ]);
     } finally {
       setLoading(false);
     }
   };
+
+  const selectedProject = projects.find((p) => p._id === selectedProjectId);
 
   const tutorials = [
     { title: "Writing Unit Tests", query: "How do I write unit tests for python?" },
@@ -59,10 +91,33 @@ export default function AIMentorPage() {
 
   return (
     <div className="fade-in-slide p-4 workspace-page mentor-page">
-      <div className="page-heading mb-4">
-        <h2 className="font-display fw-bold mb-1">AI Research Mentor</h2>
-        <p className="text-muted small">Learn how to write high-quality research software conforming to modern RSE standards</p>
+      <div className="page-heading d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
+        <div>
+          <h2 className="font-display fw-bold mb-1">AI Research Mentor</h2>
+          <p className="text-muted small mb-0">Learn how to write high-quality research software conforming to modern RSE standards</p>
+        </div>
+        <div className="d-flex align-items-center gap-2">
+          <span className="text-muted small">Project Context:</span>
+          <Form.Select
+            value={selectedProjectId}
+            onChange={(e) => setSelectedProjectId(e.target.value)}
+            style={{ width: '260px' }}
+          >
+            <option value="">None (General RSE Mentor)</option>
+            {projects.map((p) => (
+              <option key={p._id} value={p._id}>{p.name}</option>
+            ))}
+          </Form.Select>
+        </div>
       </div>
+
+      {selectedProject && (
+        <div className="mb-3">
+          <Badge bg="primary-subtle" className="text-primary-emphasis px-3 py-2 small">
+            Grounded in project evidence: {selectedProject.name}
+          </Badge>
+        </div>
+      )}
 
       <Row className="g-4">
         {/* Left Column: Quick Tutorials/Prompts */}

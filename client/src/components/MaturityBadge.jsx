@@ -1,7 +1,24 @@
 import React from 'react';
-import { Award, Compass, Star, Trophy } from 'lucide-react';
+import { Award, Compass, Star, Trophy, AlertCircle } from 'lucide-react';
 
-export default function MaturityBadge({ score }) {
+export default function MaturityBadge({ score, status }) {
+  if (status === 'Failed') {
+    return (
+      <div
+        className="d-flex align-items-center gap-2"
+        title="Assessment failed: insufficient readable evidence or corrupt archive."
+      >
+        <span
+          className="badge bg-danger text-white d-inline-flex align-items-center gap-1.5 px-2.5 py-1.5 rounded-pill font-display fw-bold"
+          style={{ letterSpacing: '0.5px' }}
+        >
+          <AlertCircle size={16} />
+          <span>Failed (0)</span>
+        </span>
+      </div>
+    );
+  }
+
   const getBadgeDetails = (score) => {
     if (score <= 40) {
       return {

@@ -6,6 +6,7 @@ const documentSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Project',
       required: true,
+      index: true,
     },
     title: {
       type: String,
@@ -27,7 +28,7 @@ const documentSchema = new mongoose.Schema(
     },
     category: {
       type: String,
-      enum: ['Notebook', 'Paper', 'Dataset'],
+      enum: ['Notebook', 'Paper', 'Dataset', 'Report', 'Other'],
       required: true,
     },
     uploadedBy: {

@@ -2,6 +2,11 @@ import Document from '../models/Document.js';
 import Project from '../models/Project.js';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const uploadsDir = path.join(__dirname, '../uploads');
 
 
 // Helper to resolve file type based on mime/extension
@@ -120,9 +125,11 @@ const deleteNotebookFile = async (req, res) => {
     }
 
     // Try deleting physical file
-    const filePath = path.join(__dirname, '..', document.fileUrl);
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
+    if (document.fileUrl) {
+      const filePath = path.join(uploadsDir, path.basename(document.fileUrl));
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
     }
 
     await document.deleteOne();
