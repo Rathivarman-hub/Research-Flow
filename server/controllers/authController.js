@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import User from '../models/User.js';
 import jwt from 'jsonwebtoken';
 
@@ -25,22 +26,37 @@ const registerUser = async (req, res) => {
   const { username, email, password, role } = req.body;
   const safeRole = ALLOWED_SIGNUP_ROLES.includes(role) ? role : 'Researcher';
 
+  if (!username || !email || !password) {
+    return res.status(400).json({ success: false, message: 'Please provide username, email, and password' });
+  }
+
+  if (mongoose.connection.readyState !== 1) {
+    return res.status(503).json({
+      success: false,
+      message: 'Database connection unavailable. Please try again shortly.',
+    });
+  }
+
   try {
-    const userExists = await User.findOne({ $or: [{ email }, { username }] });
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const normalizedUsername = String(username).trim();
+    const userExists = await User.findOne({
+      $or: [{ email: normalizedEmail }, { username: normalizedUsername }],
+    });
 
     if (userExists) {
       return res.status(400).json({ success: false, message: 'User already exists' });
     }
 
     const user = await User.create({
-      username,
-      email,
+      username: normalizedUsername,
+      email: normalizedEmail,
       password,
       role: safeRole,
     });
 
     if (user) {
-      res.status(201).json({
+      return res.status(201).json({
         success: true,
         data: {
           _id: user._id,
@@ -51,11 +67,16 @@ const registerUser = async (req, res) => {
           token: generateToken(user._id),
         },
       });
-    } else {
-      res.status(400).json({ success: false, message: 'Invalid user data' });
     }
+    return res.status(400).json({ success: false, message: 'Invalid user data' });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    if (error.name === 'ValidationError') {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+    if (error.code === 11000) {
+      return res.status(400).json({ success: false, message: 'User already exists' });
+    }
+    return res.status(500).json({ success: false, message: error.message });
   }
 };
 
@@ -65,8 +86,19 @@ const registerUser = async (req, res) => {
 const loginUser = async (req, res) => {
   const { email, password } = req.body;
 
+  if (!email || !password) {
+    return res.status(400).json({ success: false, message: 'Please provide email and password' });
+  }
+
+  if (mongoose.connection.readyState !== 1) {
+    return res.status(503).json({
+      success: false,
+      message: 'Database connection unavailable. Please try again shortly.',
+    });
+  }
+
   try {
-    const user = await User.findOne({ email }).select('+password');
+    const user = await User.findOne({ email: String(email).trim().toLowerCase() }).select('+password');
 
     if (user && (await user.matchPassword(password))) {
       res.json({
