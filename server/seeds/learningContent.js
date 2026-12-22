@@ -7,7 +7,7 @@ const learningModules = [
     estimatedMinutes: 15,
     order: 1,
     summary:
-      'Write clea READMEs, setup instructions, license notices, and inline docstrings so collaborators and reviewers can run your research code quickly.',
+      'Write clear READMEs, setup instructions, license notices, and inline docstrings so collaborators and reviewers can run your research code quickly.',
     keywords: [
       'readme',
       'documentation',
